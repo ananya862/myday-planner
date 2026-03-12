@@ -1,0 +1,421 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MyDay Planner</title>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@300;400;500;600&family=Syne:wght@700;800&display=swap" rel="stylesheet" />
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.2/babel.min.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { background: #07080f; font-family: 'DM Sans', system-ui, sans-serif; color: #e8e9f0; overflow: hidden; }
+    ::-webkit-scrollbar { width: 4px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #2a2d3a; border-radius: 4px; }
+    .hour-row:hover { background: rgba(255,255,255,0.03); cursor: pointer; }
+    .event-block { transition: filter 0.15s, transform 0.15s; }
+    .event-block:hover { filter: brightness(1.15); transform: scaleY(1.01); }
+    .cal-day:hover { background: rgba(255,255,255,0.08) !important; cursor: pointer; }
+    .nav-btn:hover { background: rgba(255,255,255,0.08) !important; }
+    .add-btn:hover { opacity: 0.85; transform: scale(1.05); }
+    .modal-overlay { animation: fadeIn 0.15s ease; }
+    @keyframes fadeIn { from { opacity: 0 } to { opacity: 1 } }
+    .modal-box { animation: slideUp 0.2s ease; }
+    @keyframes slideUp { from { transform: translateY(20px); opacity: 0 } to { transform: translateY(0); opacity: 1 } }
+    input:focus, textarea:focus, select:focus { border-color: #38bdf8 !important; outline: none; }
+    select option { background: #0f111a; }
+  </style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const { useState, useEffect, useRef } = React;
+
+const HOURS = Array.from({ length: 24 }, (_, i) => i);
+
+const formatHour = (h) => {
+  if (h === 0) return "12 AM";
+  if (h < 12) return `${h} AM`;
+  if (h === 12) return "12 PM";
+  return `${h - 12} PM`;
+};
+
+const formatTime = (h, m) => {
+  const hh = h % 12 === 0 ? 12 : h % 12;
+  const mm = String(m).padStart(2, "0");
+  const ampm = h < 12 ? "AM" : "PM";
+  return `${hh}:${mm} ${ampm}`;
+};
+
+const COLORS = [
+  { label: "Sky",     value: "#38bdf8" },
+  { label: "Rose",    value: "#fb7185" },
+  { label: "Emerald", value: "#34d399" },
+  { label: "Amber",   value: "#fbbf24" },
+  { label: "Violet",  value: "#a78bfa" },
+  { label: "Coral",   value: "#f97316" },
+];
+
+const getDayKey = (date) => date.toISOString().split("T")[0];
+
+const isSameDay = (d1, d2) =>
+  d1.getFullYear() === d2.getFullYear() &&
+  d1.getMonth() === d2.getMonth() &&
+  d1.getDate() === d2.getDate();
+
+const ROUTINE_TEMPLATES = [
+  { title: "Morning Workout",   startHour: 6,  startMin: 0,  endHour: 7,  endMin: 0,  colorIdx: 2 },
+  { title: "Deep Work Block",   startHour: 9,  startMin: 0,  endHour: 11, endMin: 0,  colorIdx: 0 },
+  { title: "Lunch Break",       startHour: 12, startMin: 30, endHour: 13, endMin: 30, colorIdx: 3 },
+  { title: "Evening Wind-Down", startHour: 21, startMin: 0,  endHour: 22, endMin: 0,  colorIdx: 4 },
+];
+
+// localStorage-backed storage (works in any browser)
+const storage = {
+  get: (key) => { try { return localStorage.getItem(key); } catch { return null; } },
+  set: (key, val) => { try { localStorage.setItem(key, val); } catch {} },
+};
+
+function DayPlanner() {
+  const [selectedDate, setSelectedDate] = useState(new Date());
+  const [events, setEvents] = useState(() => {
+    const saved = storage.get("myday-events");
+    return saved ? JSON.parse(saved) : {};
+  });
+  const [showModal, setShowModal] = useState(false);
+  const [editingEvent, setEditingEvent] = useState(null);
+  const [currentTime, setCurrentTime] = useState(new Date());
+  const [viewMonth, setViewMonth] = useState(new Date());
+  const [routineLoaded, setRoutineLoaded] = useState(() => !!storage.get("myday-routine-loaded"));
+  const gridRef = useRef(null);
+
+  const [form, setForm] = useState({
+    title: "", startHour: 9, startMin: 0, endHour: 10, endMin: 0,
+    colorIdx: 0, note: "", recurring: false,
+  });
+
+  useEffect(() => {
+    storage.set("myday-events", JSON.stringify(events));
+  }, [events]);
+
+  useEffect(() => {
+    const t = setInterval(() => setCurrentTime(new Date()), 30000);
+    return () => clearInterval(t);
+  }, []);
+
+  useEffect(() => {
+    if (gridRef.current) {
+      const hour = new Date().getHours();
+      gridRef.current.scrollTop = Math.max(0, (hour - 1) * 64);
+    }
+  }, []);
+
+  const dayKey = getDayKey(selectedDate);
+  const dayEvents = events[dayKey] || [];
+
+  const openNew = (hour = 9) => {
+    setEditingEvent(null);
+    setForm({ title: "", startHour: hour, startMin: 0, endHour: Math.min(hour + 1, 23), endMin: 0, colorIdx: 0, note: "", recurring: false });
+    setShowModal(true);
+  };
+
+  const openEdit = (ev) => {
+    setEditingEvent(ev.id);
+    setForm({ ...ev });
+    setShowModal(true);
+  };
+
+  const saveEvent = () => {
+    if (!form.title.trim()) return;
+    const id = editingEvent || Date.now().toString();
+    const newEv = { ...form, id };
+
+    if (form.recurring) {
+      const updated = { ...events };
+      for (let i = 0; i < 90; i++) {
+        const d = new Date(selectedDate);
+        d.setDate(d.getDate() + i);
+        const k = getDayKey(d);
+        const existing = updated[k] || [];
+        updated[k] = [...existing.filter(e => e.id !== id), { ...newEv, id: id + "-" + k }];
+      }
+      setEvents(updated);
+    } else {
+      setEvents(prev => {
+        const filtered = (prev[dayKey] || []).filter(e => e.id !== editingEvent);
+        return { ...prev, [dayKey]: [...filtered, newEv] };
+      });
+    }
+    setShowModal(false);
+  };
+
+  const deleteEvent = () => {
+    setEvents(prev => ({ ...prev, [dayKey]: (prev[dayKey] || []).filter(e => e.id !== editingEvent) }));
+    setShowModal(false);
+  };
+
+  const loadRoutine = () => {
+    const updated = { ...events };
+    for (let i = 0; i < 30; i++) {
+      const d = new Date();
+      d.setDate(d.getDate() + i);
+      const k = getDayKey(d);
+      const existing = (updated[k] || []).filter(e => !e.id.startsWith("routine-"));
+      const added = ROUTINE_TEMPLATES.map((t, idx) => ({ ...t, id: `routine-${idx}-${k}`, recurring: false }));
+      updated[k] = [...existing, ...added];
+    }
+    setEvents(updated);
+    setRoutineLoaded(true);
+    storage.set("myday-routine-loaded", "1");
+  };
+
+  const calDays = () => {
+    const year = viewMonth.getFullYear();
+    const month = viewMonth.getMonth();
+    const first = new Date(year, month, 1).getDay();
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+    const cells = [];
+    for (let i = 0; i < first; i++) cells.push(null);
+    for (let d = 1; d <= daysInMonth; d++) cells.push(new Date(year, month, d));
+    return cells;
+  };
+
+  const today = new Date();
+  const isToday = isSameDay(selectedDate, today);
+  const sortedEvents = [...dayEvents].sort((a, b) => (a.startHour * 60 + a.startMin) - (b.startHour * 60 + b.startMin));
+  const currentTimeTop = (currentTime.getHours() * 60 + currentTime.getMinutes()) / 60 * 64;
+
+  const getEventStyle = (ev) => {
+    const top = (ev.startHour * 60 + ev.startMin) / 60 * 64;
+    const height = Math.max(((ev.endHour * 60 + ev.endMin) - (ev.startHour * 60 + ev.startMin)) / 60 * 64, 28);
+    const color = COLORS[ev.colorIdx] || COLORS[0];
+    return { top, height, color };
+  };
+
+  const labelStyle = { display: "block", fontSize: 11, fontWeight: 600, color: "#4a5070", textTransform: "uppercase", letterSpacing: "0.06em", marginBottom: 6 };
+  const inputStyle = { width: "100%", background: "#080a12", border: "1px solid #1e2235", borderRadius: 8, padding: "10px 12px", color: "#e8e9f0", fontSize: 13 };
+  const selectStyle = { flex: 1, background: "#080a12", border: "1px solid #1e2235", borderRadius: 8, padding: "8px 6px", color: "#e8e9f0", fontSize: 12, cursor: "pointer" };
+  const btnStyle = { borderRadius: 9, padding: "9px 18px", fontSize: 13, cursor: "pointer", fontWeight: 600 };
+
+  return (
+    <div style={{ fontFamily: "'DM Sans', sans-serif", background: "#07080f", height: "100vh", color: "#e8e9f0", display: "flex", flexDirection: "column" }}>
+
+      {/* Header */}
+      <div style={{ padding: "16px 20px", borderBottom: "1px solid #161925", background: "#090b14", display: "flex", alignItems: "center", justifyContent: "space-between", flexShrink: 0 }}>
+        <div>
+          <div style={{ fontFamily: "'Syne', sans-serif", fontSize: 20, fontWeight: 800, color: "#fff" }}>
+            MyDay <span style={{ color: "#38bdf8" }}>Planner</span>
+          </div>
+          <div style={{ fontSize: 11, color: "#4a5070", marginTop: 1 }}>
+            {currentTime.toLocaleDateString("en-IE", { weekday: "long", day: "numeric", month: "long" })} · {currentTime.toLocaleTimeString("en-IE", { hour: "2-digit", minute: "2-digit" })}
+          </div>
+        </div>
+        <button onClick={() => openNew()} className="add-btn"
+          style={{ background: "linear-gradient(135deg, #38bdf8, #818cf8)", border: "none", borderRadius: 10, padding: "8px 16px", color: "#fff", fontWeight: 600, fontSize: 13, cursor: "pointer", display: "flex", alignItems: "center", gap: 5, transition: "all 0.15s" }}>
+          <span style={{ fontSize: 18, lineHeight: 1 }}>+</span> New Event
+        </button>
+      </div>
+
+      <div style={{ display: "flex", flex: 1, overflow: "hidden" }}>
+
+        {/* Sidebar */}
+        <div style={{ width: 230, borderRight: "1px solid #161925", background: "#090b14", overflowY: "auto", padding: "16px 14px", flexShrink: 0 }}>
+
+          {/* Mini Calendar */}
+          <div style={{ marginBottom: 20 }}>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 10 }}>
+              <button className="nav-btn" onClick={() => setViewMonth(new Date(viewMonth.getFullYear(), viewMonth.getMonth() - 1, 1))}
+                style={{ background: "transparent", border: "none", color: "#6b7280", cursor: "pointer", borderRadius: 6, padding: "3px 7px", fontSize: 16 }}>‹</button>
+              <span style={{ fontSize: 11, fontWeight: 600, color: "#9ca3af" }}>
+                {viewMonth.toLocaleDateString("en-IE", { month: "long", year: "numeric" })}
+              </span>
+              <button className="nav-btn" onClick={() => setViewMonth(new Date(viewMonth.getFullYear(), viewMonth.getMonth() + 1, 1))}
+                style={{ background: "transparent", border: "none", color: "#6b7280", cursor: "pointer", borderRadius: 6, padding: "3px 7px", fontSize: 16 }}>›</button>
+            </div>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(7, 1fr)", gap: 2, textAlign: "center" }}>
+              {["S","M","T","W","T","F","S"].map((d, i) => (
+                <div key={i} style={{ fontSize: 10, color: "#374151", fontWeight: 600, padding: "3px 0" }}>{d}</div>
+              ))}
+              {calDays().map((d, i) => {
+                if (!d) return <div key={i} />;
+                const isSelected = isSameDay(d, selectedDate);
+                const isTdy = isSameDay(d, today);
+                const hasEvents = (events[getDayKey(d)] || []).length > 0;
+                return (
+                  <div key={i} className="cal-day" onClick={() => setSelectedDate(new Date(d))}
+                    style={{ fontSize: 11, padding: "4px 2px", borderRadius: 6, cursor: "pointer", background: isSelected ? "#38bdf8" : "transparent", color: isSelected ? "#000" : isTdy ? "#38bdf8" : "#9ca3af", fontWeight: isSelected || isTdy ? 700 : 400, transition: "background 0.1s", position: "relative" }}>
+                    {d.getDate()}
+                    {hasEvents && !isSelected && <div style={{ width: 3, height: 3, borderRadius: "50%", background: "#38bdf8", margin: "1px auto 0" }} />}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          <button onClick={() => { setSelectedDate(new Date()); setViewMonth(new Date()); }}
+            style={{ background: "rgba(56,189,248,0.1)", border: "1px solid rgba(56,189,248,0.2)", borderRadius: 8, padding: "7px", color: "#38bdf8", fontSize: 12, fontWeight: 600, cursor: "pointer", width: "100%", marginBottom: 16 }}>
+            Go to Today
+          </button>
+
+          {!routineLoaded && (
+            <div style={{ background: "rgba(56,189,248,0.05)", border: "1px solid rgba(56,189,248,0.15)", borderRadius: 10, padding: 12, marginBottom: 16 }}>
+              <div style={{ fontSize: 12, fontWeight: 600, color: "#38bdf8", marginBottom: 5 }}>✨ Quick Start</div>
+              <div style={{ fontSize: 11, color: "#6b7280", marginBottom: 8, lineHeight: 1.5 }}>Load a starter routine with morning, work & evening blocks.</div>
+              <button onClick={loadRoutine} style={{ background: "#38bdf8", border: "none", borderRadius: 7, padding: "6px 10px", color: "#000", fontSize: 11, fontWeight: 700, cursor: "pointer", width: "100%" }}>Load Routine</button>
+            </div>
+          )}
+
+          <div style={{ fontSize: 10, fontWeight: 700, color: "#374151", letterSpacing: "0.08em", textTransform: "uppercase", marginBottom: 8 }}>
+            {isToday ? "Today" : selectedDate.toLocaleDateString("en-IE", { weekday: "short", month: "short", day: "numeric" })}
+          </div>
+          {sortedEvents.length === 0 ? (
+            <div style={{ fontSize: 11, color: "#374151", lineHeight: 1.6 }}>No events. Tap a time slot or click New Event.</div>
+          ) : (
+            sortedEvents.map(ev => {
+              const c = COLORS[ev.colorIdx] || COLORS[0];
+              return (
+                <div key={ev.id} onClick={() => openEdit(ev)}
+                  style={{ padding: "7px 9px", borderRadius: 8, marginBottom: 5, background: "rgba(255,255,255,0.03)", cursor: "pointer", borderLeft: `3px solid ${c.value}` }}>
+                  <div style={{ fontSize: 12, fontWeight: 600, color: "#e8e9f0" }}>{ev.title}</div>
+                  <div style={{ fontSize: 10, color: "#4a5070", marginTop: 1 }}>{formatTime(ev.startHour, ev.startMin)} – {formatTime(ev.endHour, ev.endMin)}</div>
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        {/* Main Grid */}
+        <div style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden" }}>
+          <div style={{ padding: "14px 20px 10px", borderBottom: "1px solid #161925", background: "#090b14", flexShrink: 0 }}>
+            <div style={{ fontFamily: "'Syne', sans-serif", fontSize: 26, fontWeight: 800, color: isToday ? "#38bdf8" : "#fff", letterSpacing: "-1px" }}>
+              {selectedDate.toLocaleDateString("en-IE", { weekday: "long" })}
+            </div>
+            <div style={{ fontSize: 12, color: "#4a5070", marginTop: 1 }}>
+              {selectedDate.toLocaleDateString("en-IE", { day: "numeric", month: "long", year: "numeric" })}
+              {isToday && <span style={{ marginLeft: 8, background: "rgba(56,189,248,0.15)", color: "#38bdf8", fontSize: 10, fontWeight: 600, padding: "2px 7px", borderRadius: 20 }}>TODAY</span>}
+            </div>
+          </div>
+
+          <div ref={gridRef} style={{ flex: 1, overflowY: "auto", padding: "0 0 40px", position: "relative" }}>
+            <div style={{ position: "relative" }}>
+              {HOURS.map(h => (
+                <div key={h} className="hour-row" onClick={() => openNew(h)}
+                  style={{ display: "flex", alignItems: "flex-start", height: 64, borderBottom: "1px solid #10131f", position: "relative", paddingLeft: 68 }}>
+                  <div style={{ position: "absolute", left: 0, width: 58, textAlign: "right", paddingRight: 10, paddingTop: 6, fontSize: 10, color: "#2a2d3a", fontWeight: 500 }}>
+                    {formatHour(h)}
+                  </div>
+                </div>
+              ))}
+
+              {isToday && (
+                <div style={{ position: "absolute", left: 0, right: 0, top: currentTimeTop, zIndex: 10, pointerEvents: "none", display: "flex", alignItems: "center" }}>
+                  <div style={{ width: 58, display: "flex", justifyContent: "flex-end", paddingRight: 6 }}>
+                    <div style={{ width: 8, height: 8, borderRadius: "50%", background: "#38bdf8" }} />
+                  </div>
+                  <div style={{ flex: 1, height: 1.5, background: "linear-gradient(90deg, #38bdf8, transparent)" }} />
+                </div>
+              )}
+
+              {sortedEvents.map(ev => {
+                const { top, height, color } = getEventStyle(ev);
+                return (
+                  <div key={ev.id} className="event-block" onClick={e => { e.stopPropagation(); openEdit(ev); }}
+                    style={{ position: "absolute", left: 70, right: 14, top, height, background: `linear-gradient(135deg, ${color.value}22, ${color.value}44)`, border: `1px solid ${color.value}66`, borderLeft: `3px solid ${color.value}`, borderRadius: 8, padding: "5px 9px", cursor: "pointer", overflow: "hidden" }}>
+                    <div style={{ fontSize: 12, fontWeight: 600, color: color.value, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{ev.title}</div>
+                    {height > 36 && <div style={{ fontSize: 10, color: "#6b7280", marginTop: 1 }}>{formatTime(ev.startHour, ev.startMin)} – {formatTime(ev.endHour, ev.endMin)}</div>}
+                    {height > 56 && ev.note && <div style={{ fontSize: 10, color: "#4a5070", marginTop: 2 }}>{ev.note}</div>}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Modal */}
+      {showModal && (
+        <div className="modal-overlay" onClick={() => setShowModal(false)}
+          style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.75)", backdropFilter: "blur(6px)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 100, padding: 16 }}>
+          <div className="modal-box" onClick={e => e.stopPropagation()}
+            style={{ background: "#0f111a", border: "1px solid #1e2235", borderRadius: 16, padding: 24, width: "100%", maxWidth: 400, boxShadow: "0 25px 60px rgba(0,0,0,0.6)" }}>
+
+            <div style={{ fontFamily: "'Syne', sans-serif", fontSize: 17, fontWeight: 800, marginBottom: 18, color: "#fff" }}>
+              {editingEvent ? "Edit Event" : "New Event"}
+            </div>
+
+            <div style={{ marginBottom: 13 }}>
+              <label style={labelStyle}>Event Title</label>
+              <input value={form.title} onChange={e => setForm({ ...form, title: e.target.value })} placeholder="What's happening?" style={inputStyle} />
+            </div>
+
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginBottom: 13 }}>
+              <div>
+                <label style={labelStyle}>Start</label>
+                <div style={{ display: "flex", gap: 5 }}>
+                  <select value={form.startHour} onChange={e => setForm({ ...form, startHour: +e.target.value })} style={selectStyle}>
+                    {HOURS.map(h => <option key={h} value={h}>{formatHour(h)}</option>)}
+                  </select>
+                  <select value={form.startMin} onChange={e => setForm({ ...form, startMin: +e.target.value })} style={{ ...selectStyle, flex: "0 0 58px" }}>
+                    {[0,15,30,45].map(m => <option key={m} value={m}>{String(m).padStart(2,"0")}</option>)}
+                  </select>
+                </div>
+              </div>
+              <div>
+                <label style={labelStyle}>End</label>
+                <div style={{ display: "flex", gap: 5 }}>
+                  <select value={form.endHour} onChange={e => setForm({ ...form, endHour: +e.target.value })} style={selectStyle}>
+                    {HOURS.map(h => <option key={h} value={h}>{formatHour(h)}</option>)}
+                  </select>
+                  <select value={form.endMin} onChange={e => setForm({ ...form, endMin: +e.target.value })} style={{ ...selectStyle, flex: "0 0 58px" }}>
+                    {[0,15,30,45].map(m => <option key={m} value={m}>{String(m).padStart(2,"0")}</option>)}
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <div style={{ marginBottom: 13 }}>
+              <label style={labelStyle}>Colour</label>
+              <div style={{ display: "flex", gap: 8 }}>
+                {COLORS.map((c, i) => (
+                  <div key={i} onClick={() => setForm({ ...form, colorIdx: i })}
+                    style={{ width: 24, height: 24, borderRadius: "50%", background: c.value, cursor: "pointer", border: form.colorIdx === i ? "3px solid #fff" : "3px solid transparent", transition: "border 0.1s" }} />
+                ))}
+              </div>
+            </div>
+
+            <div style={{ marginBottom: 13 }}>
+              <label style={labelStyle}>Notes (optional)</label>
+              <textarea value={form.note} onChange={e => setForm({ ...form, note: e.target.value })} placeholder="Add details..."
+                style={{ ...inputStyle, height: 66, resize: "none" }} />
+            </div>
+
+            <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 20 }}>
+              <div onClick={() => setForm({ ...form, recurring: !form.recurring })}
+                style={{ width: 34, height: 19, borderRadius: 10, background: form.recurring ? "#38bdf8" : "#1e2235", cursor: "pointer", position: "relative", transition: "background 0.2s", flexShrink: 0 }}>
+                <div style={{ position: "absolute", top: 2.5, left: form.recurring ? 16 : 2.5, width: 14, height: 14, borderRadius: "50%", background: "#fff", transition: "left 0.2s" }} />
+              </div>
+              <span style={{ fontSize: 12, color: "#6b7280" }}>Repeat daily for 30 days</span>
+            </div>
+
+            <div style={{ display: "flex", gap: 8 }}>
+              {editingEvent && (
+                <button onClick={deleteEvent} style={{ ...btnStyle, background: "rgba(239,68,68,0.15)", color: "#ef4444", border: "1px solid rgba(239,68,68,0.3)" }}>Delete</button>
+              )}
+              <button onClick={() => setShowModal(false)} style={{ ...btnStyle, background: "rgba(255,255,255,0.05)", color: "#6b7280", border: "1px solid #1e2235", marginLeft: "auto" }}>Cancel</button>
+              <button onClick={saveEvent} style={{ ...btnStyle, background: "linear-gradient(135deg, #38bdf8, #818cf8)", color: "#000", fontWeight: 700, border: "none" }}>
+                {editingEvent ? "Update" : "Add Event"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<DayPlanner />);
+</script>
+</body>
+</html>
